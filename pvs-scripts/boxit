@@ -96,12 +96,9 @@ OPTIONS
                             $pvs_stamp_default)
       --ubuntu <version>    version of the Ubuntu base image (default:
                             $ubuntu_default)
-  -c, --container <tool>    the container application for --test: podman
-                            or docker (default: podman if it is in PATH,
-                            else docker)
-  -t, --test                build the container from the zip file with the
-                            container application. The build runs the proof
-                            check.
+  -t, --test <tool>         build the container from the zip file with
+                            <tool>: podman or docker. The build runs the
+                            proof check.
   -f, --force               make the zip file even if proveit does not prove
                             every formula, or the local NASALib files do not
                             agree with the commit
@@ -110,7 +107,7 @@ OPTIONS
 
 EXAMPLES
   $prog .
-  $prog --name tydoctor-pvs --container docker --test PVS
+  $prog --name tydoctor-pvs --test docker PVS
 EOF
 }
 
@@ -129,8 +126,7 @@ vendor=no
 pvs_release=$pvs_release_default
 pvs_stamp=$pvs_stamp_default
 ubuntu=$ubuntu_default
-container=
-test=no
+test=          # the container application for --test, or empty
 force=no
 keep=no
 
@@ -168,8 +164,7 @@ $2"; shift 2 ;;
     --pvs-release) need_arg "$@"; pvs_release=$2; shift 2 ;;
     --pvs-stamp) need_arg "$@"; pvs_stamp=$2; shift 2 ;;
     --ubuntu) need_arg "$@"; ubuntu=$2; shift 2 ;;
-    -c|--container) need_arg "$@"; container=$2; shift 2 ;;
-    -t|--test) test=yes; shift ;;
+    -t|--test) need_arg "$@"; test=$2; shift 2 ;;
     -f|--force) force=yes; shift ;;
     -k|--keep) keep=yes; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -188,21 +183,16 @@ if [ $# -gt 0 ]; then
   fi
   dir=$1
 fi
-[ -n "$dir" ] || { usage >&2; exit 1; }
 
-case "$container" in
-  podman|docker) ;;
-  '')
-    if command -v podman >/dev/null 2>&1; then
-      container=podman
-    else
-      container=docker
-    fi ;;
-  *) die "--container accepts podman or docker, not $container" ;;
+# Check the value of --test before the directory. Then "--test <dir>" gives
+# an error about --test, not the usage.
+case "$test" in
+  '') ;;
+  podman|docker)
+    command -v "$test" >/dev/null 2>&1 || die "$test is not in PATH" ;;
+  *) die "--test accepts podman or docker, not $test" ;;
 esac
-if [ "$test" = yes ]; then
-  command -v "$container" >/dev/null 2>&1 || die "$container is not in PATH"
-fi
+[ -n "$dir" ] || { usage >&2; exit 1; }
 
 [ -d "$dir" ] || die "$dir is not a directory"
 dir=$(cd "$dir" && pwd)
@@ -212,8 +202,10 @@ command -v proveit >/dev/null 2>&1 || die "proveit is not in PATH"
 if [ -z "$name" ]; then
   name=$(basename "$dir" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')
 fi
+# Do not use the ranges a-z and 0-9 here. In some locales, a-z also matches
+# uppercase letters.
 case "$name" in
-  *[!a-z0-9._-]*|[!a-z0-9]*)
+  *[!abcdefghijklmnopqrstuvwxyz0123456789._-]*|[!abcdefghijklmnopqrstuvwxyz0123456789]*)
     die "the name \"$name\" is not a valid image name. Use --name with lowercase letters, digits, '.', '_', and '-'." ;;
 esac
 [ -n "$output" ] || output="$name.zip"
@@ -1023,7 +1015,7 @@ info "wrote $output ($count files)"
 # ---------------------------------------------------------------------------
 # 6. Optional test: build the container from the zip file.
 
-if [ "$test" = yes ]; then
+if [ -n "$test" ]; then
   mkdir -p "$tmp/test"
   if command -v unzip >/dev/null 2>&1; then
     unzip -q "$output" -d "$tmp/test"
@@ -1031,8 +1023,8 @@ if [ "$test" = yes ]; then
     python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
       "$output" "$tmp/test"
   fi
-  info "building the container with $container (this runs the proof check)"
-  if [ "$container" = docker ]; then
+  info "building the container with $test (this runs the proof check)"
+  if [ "$test" = docker ]; then
     (cd "$tmp/test/$name" && docker build --progress=plain -f Containerfile -t "$name" .)
   else
     (cd "$tmp/test/$name" && podman build -f Containerfile -t "$name" .)

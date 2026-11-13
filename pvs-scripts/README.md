@@ -304,7 +304,7 @@ The `Containerfile` records the repository and the commit in the lines `ARG NASA
 
 ```shell
 $ boxit --name mydev-pvs <dir>
-$ boxit --name mydev-pvs --container docker --test <dir>
+$ boxit --name mydev-pvs --test docker <dir>
 ```
 
 The second command also builds the container from the zip file with Docker. The build runs the proof check.
@@ -324,8 +324,7 @@ The second command also builds the container from the zip file with Docker. The 
 |`--pvs-release <tag>` | PVS release tag (default: `pvs8.1.3`) |
 |`--pvs-stamp <stamp>` | date stamp of the PVS release build (default: `20261028`) |
 |`--ubuntu <version>` | version of the Ubuntu base image (default: `24.04`) |
-|`-c \| --container <tool>` | the container application for `--test`: `podman` or `docker` (default: `podman` if it is in `PATH`, else `docker`) |
-|`-t \| --test` | build the container from the zip file with the container application |
+|`-t \| --test <tool>` | build the container from the zip file with `<tool>`: `podman` or `docker`. The build runs the proof check. |
 |`-f \| --force` | make the zip file even if `proveit` does not prove every formula, or the local NASALib files do not agree with the commit |
 |`-k \| --keep` | keep the temporary directory |
 
