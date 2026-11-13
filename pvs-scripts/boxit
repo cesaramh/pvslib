@@ -102,8 +102,15 @@ OPTIONS
   -f, --force               make the zip file even if proveit does not prove
                             every formula, or the local NASALib files do not
                             agree with the commit
-  -k, --keep                keep the temporary directory
+      --debug               print the path of the working directory at the
+                            start, keep that directory, print the information
+                            of each step, and print the build output of
+                            --test
   -h, --help                print this message
+
+  Without --debug, $prog prints one line at the start and one line at the
+  end (also one line before and after the build of --test), and the
+  warnings and errors.
 
 EXAMPLES
   $prog .
@@ -128,7 +135,7 @@ pvs_stamp=$pvs_stamp_default
 ubuntu=$ubuntu_default
 test=          # the container application for --test, or empty
 force=no
-keep=no
+debug=no
 
 die() {
   echo "$prog: error: $*" >&2
@@ -139,8 +146,16 @@ warn() {
   echo "$prog: warning: $*" >&2
 }
 
-info() {
+# say: a line that boxit always prints. info: a line that it prints only
+# with --debug.
+say() {
   echo "$prog: $*"
+}
+
+info() {
+  if [ "$debug" = yes ]; then
+    echo "$prog: $*"
+  fi
 }
 
 need_arg() {
@@ -166,7 +181,7 @@ $2"; shift 2 ;;
     --ubuntu) need_arg "$@"; ubuntu=$2; shift 2 ;;
     -t|--test) need_arg "$@"; test=$2; shift 2 ;;
     -f|--force) force=yes; shift ;;
-    -k|--keep) keep=yes; shift ;;
+    --debug) debug=yes; shift ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
     -*) die "unknown option $1 (see $prog --help)" ;;
@@ -234,16 +249,16 @@ case "$output" in
   *) output="$(pwd)/$output" ;;
 esac
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/boxit.XXXXXX")
+tmpbase=${TMPDIR:-/tmp}
+tmp=$(mktemp -d "${tmpbase%/}/boxit.XXXXXX")
 cleanup() {
-  if [ "$keep" = yes ]; then
-    info "temporary directory: $tmp"
-  else
+  if [ "$debug" = no ]; then
     rm -rf "$tmp"
   fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+info "working directory (kept after the run, remove it with rm -rf): $tmp"
 
 # ---------------------------------------------------------------------------
 # 1. Copy the development.
@@ -311,7 +326,7 @@ for d in ${PVS_LIBRARY_PATH:-} $nasalib; do
 done
 IFS=$old_ifs
 
-info "proving $dir with proveit (this can take some minutes)"
+say "proving $dir with proveit (this can take some minutes)"
 proveit -D "$prove" > "$tmp/proveit.log" 2>&1 || true
 summary="$tmp/prove/$name.summary"
 depfile="$tmp/prove/$name.dep"
@@ -1036,7 +1051,13 @@ else
   die "zip and python3 are not available, so $prog cannot write the zip file"
 fi
 count=$(cd "$tmp/stage" && find "$name" -type f | wc -l | tr -d ' ')
-info "wrote $output ($count files)"
+if [ -z "$libs" ]; then
+  say "wrote $output ($count files, no NASALib)"
+elif [ "$vendor" = yes ]; then
+  say "wrote $output ($count files, NASALib files in nasalib-dep)"
+else
+  say "wrote $output ($count files, NASALib $(printf '%.8s' "$nasalib_commit") of $nasalib_repo)"
+fi
 
 # ---------------------------------------------------------------------------
 # 6. Optional test: build the container from the zip file.
@@ -1049,11 +1070,20 @@ if [ -n "$test" ]; then
     python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
       "$output" "$tmp/test"
   fi
-  info "building the container with $test (this runs the proof check)"
+  say "building the container with $test (this runs the proof check)"
   if [ "$test" = docker ]; then
-    (cd "$tmp/test/$name" && docker build --progress=plain -f Containerfile -t "$name" .)
+    set -- docker build --progress=plain -f Containerfile -t "$name" .
   else
-    (cd "$tmp/test/$name" && podman build -f Containerfile -t "$name" .)
+    set -- podman build -f Containerfile -t "$name" .
   fi
-  info "the container check passed"
+  # Without --debug, write the build output to a file, and print its end
+  # only when the build fails.
+  if [ "$debug" = yes ]; then
+    (cd "$tmp/test/$name" && "$@") || die "the container build failed"
+  elif ! (cd "$tmp/test/$name" && "$@") > "$tmp/build.log" 2>&1; then
+    echo "The end of the build output:" >&2
+    tail -n 40 "$tmp/build.log" >&2
+    die "the container build failed. Give --debug to see the full build output."
+  fi
+  say "the container check passed"
 fi

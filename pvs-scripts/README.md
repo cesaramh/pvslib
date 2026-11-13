@@ -309,6 +309,10 @@ $ boxit --name mydev-pvs --test docker <dir>
 
 The second command also builds the container from the zip file with Docker. The build runs the proof check.
 
+Without `--debug`, `boxit` prints one line at the start and one line at the end, and the warnings and errors.
+The last line gives the zip file, the number of files, and the NASALib commit and repository.
+With `--test`, `boxit` also prints one line before and one line after the build. If the build fails, it prints the end of the build output.
+
 ## Options
 
 | Option | Description |
@@ -326,7 +330,7 @@ The second command also builds the container from the zip file with Docker. The 
 |`--ubuntu <version>` | version of the Ubuntu base image (default: `24.04`) |
 |`-t \| --test <tool>` | build the container from the zip file with `<tool>`: `podman` or `docker`. The build runs the proof check. |
 |`-f \| --force` | make the zip file even if `proveit` does not prove every formula, or the local NASALib files do not agree with the commit |
-|`-k \| --keep` | keep the temporary directory |
+|`--debug` | print the path of the working directory at the start, keep that directory, print the information of each step, and print the build output of `--test` |
 
 # `cleanbin-all`
 
