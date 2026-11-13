@@ -55,10 +55,17 @@ DESCRIPTION
      them from a DATATYPE or CODATATYPE declaration. It contains their proof
      files.
 
-  By default, the container downloads the NASALib files from GitHub, at the
-  commit of the local NASALib. The local NASALib files must agree with that
-  commit, and the commit must be on a remote branch. If not, give --vendor.
-  Then the zip contains the NASALib files.
+  By default, the container gets the NASALib files with git from the
+  NASALib repository (see --nasalib-repo), at the commit HEAD of the local
+  NASALib. It fetches only that commit, and it removes the git data after
+  it copies the files. If the NASALib repository does not have HEAD (for
+  example, HEAD is on a fork), $prog uses the newest commit in the history
+  of HEAD that the NASALib repository has. It does this only if the NASALib
+  files of the zip are the same at the two commits. The local NASALib files
+  must agree with the commit, and the NASALib repository must have the
+  commit. If not, give --vendor. Then the zip contains the NASALib files.
+  The Containerfile records the repository and the commit in the lines
+  "ARG NASALIB_REPO=<url>" and "ARG NASALIB_COMMIT=<commit>".
 
   The proof check in the container is the evaluation check. The local
   check of step 2 does not prove the NASALib theories again.
@@ -76,12 +83,14 @@ OPTIONS
       --no-include          clear the list of --include patterns
       --nasalib <dir>       the local NASALib (default: the directory of
                             PVS_LIBRARY_PATH that contains the libraries)
-      --nasalib-commit <c>  the NASALib commit for the download (default:
-                            HEAD of the local NASALib)
-      --nasalib-url <url>   the base URL for the download of raw NASALib
-                            files (default: $nasalib_url_default)
+      --nasalib-commit <c>  the NASALib commit that the container gets
+                            (default: HEAD of the local NASALib, or the
+                            newest commit of HEAD that the NASALib
+                            repository has)
+      --nasalib-repo <url>  the git URL of the NASALib repository, on any
+                            git service (default: $nasalib_repo_default)
       --vendor              put the NASALib files in the zip, and do not
-                            download them in the container
+                            get them with git in the container
       --pvs-release <r>     PVS release tag (default: $pvs_release_default)
       --pvs-stamp <s>       date stamp of the PVS release build (default:
                             $pvs_stamp_default)
@@ -105,7 +114,7 @@ EXAMPLES
 EOF
 }
 
-nasalib_url_default=https://raw.githubusercontent.com/nasa/pvslib
+nasalib_repo_default=https://github.com/nasa/pvslib
 pvs_release_default=pvs8.1.3
 pvs_stamp_default=20261028
 ubuntu_default=24.04
@@ -115,7 +124,7 @@ output=
 includes='*.md'
 nasalib=
 nasalib_commit=
-nasalib_url=$nasalib_url_default
+nasalib_repo=$nasalib_repo_default
 vendor=no
 pvs_release=$pvs_release_default
 pvs_stamp=$pvs_stamp_default
@@ -154,7 +163,7 @@ $2"; shift 2 ;;
     --no-include) includes=; shift ;;
     --nasalib) need_arg "$@"; nasalib=$2; shift 2 ;;
     --nasalib-commit) need_arg "$@"; nasalib_commit=$2; shift 2 ;;
-    --nasalib-url) need_arg "$@"; nasalib_url=$2; shift 2 ;;
+    --nasalib-repo) need_arg "$@"; nasalib_repo=$2; shift 2 ;;
     --vendor) vendor=yes; shift ;;
     --pvs-release) need_arg "$@"; pvs_release=$2; shift 2 ;;
     --pvs-stamp) need_arg "$@"; pvs_stamp=$2; shift 2 ;;
@@ -408,6 +417,39 @@ theory_files() { # theory_files <libdir> <theory>
   return 0
 }
 
+# Print a git URL in the form <host>/<path>, in lowercase, so that the
+# HTTPS URL and the SSH URL of one repository give the same string. For
+# example, https://github.com/nasa/pvslib, git@github.com:nasa/pvslib.git,
+# and ssh://git@github.com/nasa/pvslib all give github.com/nasa/pvslib.
+norm_repo() { # norm_repo <url>
+  host_path "$1" | sed -e 's|/*$||' -e 's|\.git$||' \
+    | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz'
+}
+
+# Print a git URL in the form <host>/<path>: remove the scheme, the user,
+# and the port, and replace the ':' of an SSH URL with '/'.
+host_path() { # host_path <url>
+  echo "$1" | sed -e 's|^[a-z+]*://||' -e 's|^[^@/]*@||' \
+                  -e 's|^\([^/:]*\):[0-9]*/|\1/|' -e 's|^\([^/:]*\):|\1/|'
+}
+
+# Print the newest commit in the history of <commit> that a branch of the
+# remote $dl_remote of $nasalib contains. Print nothing if there is none.
+published_base() { # published_base <commit>
+  best=
+  best_n=-1
+  for ref in $(git -C "$nasalib" for-each-ref --format='%(refname)' "refs/remotes/$dl_remote/"); do
+    case "$ref" in */HEAD) continue ;; esac
+    mb=$(git -C "$nasalib" merge-base "$1" "$ref" 2>/dev/null) || continue
+    n=$(git -C "$nasalib" rev-list --count "$mb")
+    if [ "$n" -gt "$best_n" ]; then
+      best=$mb
+      best_n=$n
+    fi
+  done
+  [ -z "$best" ] || echo "$best"
+}
+
 needed=        # the theories that the zip needs, as <lib>:<theory>
 libs=          # the NASALib libraries, in the order that $prog finds them
 dirty=         # the libraries with theories that $prog did not examine
@@ -517,9 +559,44 @@ $lib/$f
 
   # The commit of the download.
   if [ "$vendor" = no ]; then
+    # The container has no SSH key, so it needs an HTTPS URL.
+    case "$nasalib_repo" in
+      https://*) ;;
+      *)
+        https_repo="https://$(host_path "$nasalib_repo")"
+        info "the container cannot use the URL $nasalib_repo, because it has no SSH key. The zip uses $https_repo."
+        nasalib_repo=$https_repo ;;
+    esac
+    # The remote of the local NASALib that has the URL of the NASALib
+    # repository, if one has it.
+    dl_remote=
+    want=$(norm_repo "$nasalib_repo")
+    for r in $(git -C "$nasalib" remote 2>/dev/null); do
+      u=$(git -C "$nasalib" remote get-url "$r" 2>/dev/null) || continue
+      if [ "$(norm_repo "$u")" = "$want" ]; then
+        dl_remote=$r; break
+      fi
+    done
     if [ -z "$nasalib_commit" ]; then
-      nasalib_commit=$(git -C "$nasalib" rev-parse HEAD 2>/dev/null) \
+      head=$(git -C "$nasalib" rev-parse HEAD 2>/dev/null) \
         || die "$nasalib is not a git repository. Give --nasalib-commit or --vendor."
+      nasalib_commit=$head
+      # HEAD can be a local commit or a commit of a fork, which the NASALib
+      # repository does not have. Then use the newest commit in the history
+      # of HEAD that the NASALib repository has, but only if the NASALib
+      # files of the zip are the same at the two commits.
+      if [ -n "$dl_remote" ]; then
+        base=$(published_base "$head")
+        if [ -n "$base" ] && [ "$base" != "$head" ]; then
+          # shellcheck disable=SC2086
+          if [ -z "$(cd "$nasalib" && git diff --name-only --relative "$base" "$head" -- $nasalib_files 2>/dev/null)" ]; then
+            info "the NASALib HEAD $head is not in $nasalib_repo. The NASALib files of the zip are the same at $base, so $prog uses that commit."
+            nasalib_commit=$base
+          else
+            warn "the NASALib HEAD $head is not in $nasalib_repo, and the NASALib files of the zip are different at $base, the newest commit of HEAD that $nasalib_repo has."
+          fi
+        fi
+      fi
     fi
     problem=
     if git -C "$nasalib" rev-parse -q --verify "$nasalib_commit^{commit}" >/dev/null 2>&1; then
@@ -547,8 +624,21 @@ $lib/$f
       fi
       if [ -n "$changed" ]; then
         problem="these local NASALib files do not agree with the commit $nasalib_commit:$changed"
-      elif [ -z "$(git -C "$nasalib" branch -r --contains "$nasalib_commit" 2>/dev/null)" ]; then
-        problem="the NASALib commit $nasalib_commit is not on a remote branch, so the download can fail"
+      elif [ -n "$dl_remote" ]; then
+        if [ -z "$(git -C "$nasalib" branch -r --contains "$nasalib_commit" --list "$dl_remote/*" 2>/dev/null)" ]; then
+          problem="the NASALib commit $nasalib_commit is not on a branch of the remote $dl_remote ($nasalib_repo). The git fetch in the container works only if the git service gets the commit from a fork of $nasalib_repo, and it fails when no fork has the commit"
+        fi
+      else
+        # No remote has the URL of the NASALib repository. Fetch the commit
+        # as the container does, but without the file contents, to make
+        # sure that the repository has the commit.
+        if ! git init -q "$tmp/fetch" >/dev/null 2>&1 \
+           || ! GIT_TERMINAL_PROMPT=0 git -C "$tmp/fetch" fetch -q --depth 1 \
+                  --filter=blob:none "$nasalib_repo" "$nasalib_commit" \
+                  > "$tmp/fetch.log" 2>&1; then
+          sed 's/^/  /' "$tmp/fetch.log" >&2 2>/dev/null || true
+          problem="git cannot fetch the commit $nasalib_commit from $nasalib_repo, so the container cannot get the NASALib files"
+        fi
       fi
     else
       problem="the local NASALib does not have the commit $nasalib_commit, so $prog cannot compare the files"
@@ -560,7 +650,12 @@ $lib/$f
         die "$problem. Give --vendor to put the local files in the zip, or --force."
       fi
     fi
+    info "NASALib repository: $nasalib_repo"
     info "NASALib commit: $nasalib_commit"
+    # The path of the local NASALib in its git repository, for example
+    # "nasalib/" when NASALib is a subdirectory. It is empty when NASALib is
+    # the top of the repository.
+    nasalib_prefix=$(git -C "$nasalib" rev-parse --show-prefix 2>/dev/null || true)
   fi
 else
   info "the development uses no NASALib theory"
@@ -598,14 +693,21 @@ COPY nasalib-dep/ /work/nasalib-dep/
 RUN true$tops \\
  && printf '$all_libs' > /work/nasalib-dep/all-libraries"
   else
-    dirs=
-    for lib in $libs; do dirs="$dirs /work/nasalib-dep/$lib"; done
+    files_list=$(echo "$nasalib_files" | tr '\n' ' ' | sed 's/ $//')
+    repo_files=$(echo "$nasalib_files" | sed "s|^|$nasalib_prefix|" | tr '\n' ' ' | sed 's/ $//')
     nasalib_layout="# The NASALib theories that the development uses, at a fixed commit.
-RUN base=\"$nasalib_url/\${NASALIB_COMMIT}\" \\
- && mkdir -p$dirs \\
- && for f in $(echo "$nasalib_files" | tr '\n' ' ' | sed 's/ $//'); do \\
-      curl -fsSL -o \"/work/nasalib-dep/\$f\" \"\$base/\$f\" || exit 1; \\
-    done$tops \\
+# git fetches only that commit, and checkout gets only the files below. The
+# step copies the files to /work/nasalib-dep, and then removes /tmp/nasalib.
+RUN git init -q /tmp/nasalib \\
+ && cd /tmp/nasalib \\
+ && git remote add origin \"\${NASALIB_REPO}\" \\
+ && git fetch -q --depth 1 --filter=blob:none origin \"\${NASALIB_COMMIT}\" \\
+ && git checkout -q FETCH_HEAD -- $repo_files \\
+ && mkdir -p /work/nasalib-dep \\
+ && cd \"/tmp/nasalib/$nasalib_prefix\" \\
+ && tar -cf - $files_list | tar -xf - -C /work/nasalib-dep \\
+ && cd / \\
+ && rm -rf /tmp/nasalib$tops \\
  && printf '$all_libs' > /work/nasalib-dep/all-libraries"
   fi
 fi
@@ -641,10 +743,13 @@ else
 fi
 
 if [ "$vendor" = no ] && [ -n "$libs" ]; then
-  commit_arg="ARG NASALIB_COMMIT=$nasalib_commit
+  commit_arg="ARG NASALIB_REPO=$nasalib_repo
+ARG NASALIB_COMMIT=$nasalib_commit
 "
+  packages="ca-certificates curl git perl"
 else
   commit_arg=
+  packages="ca-certificates curl perl"
 fi
 
 cat > "$stage/Containerfile" <<EOF
@@ -670,7 +775,7 @@ ARG PVS_STAMP=$pvs_stamp
 $commit_arg
 RUN apt-get update \\
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-      ca-certificates curl perl \\
+      $packages \\
  && rm -rf /var/lib/apt/lists/*
 
 # PVS: the release build for the architecture of the host.
@@ -769,10 +874,6 @@ if [ -n "$pvs_commit" ]; then
 else
   pvs_commit_cell="the tag \`$pvs_release\` of <https://github.com/SRI-CSL/PVS>"
 fi
-# The git repository of the download URL, for the clone command.
-nasalib_repo=$(echo "$nasalib_url" \
-  | sed -n 's|^https://raw.githubusercontent.com/\([^/]*\)/\([^/]*\).*|https://github.com/\1/\2|p')
-[ -n "$nasalib_repo" ] || nasalib_repo=https://github.com/nasa/pvslib
 incomplete=$(grep -c 'proved - incomplete' "$summary" || true)
 
 local_md="$tmp/local.md"
@@ -793,7 +894,7 @@ local_md="$tmp/local.md"
     if [ "$vendor" = yes ]; then
       echo "| NASALib | the files in \`nasalib-dep\` | |"
     else
-      echo "| NASALib | the commit of \`NASALIB_COMMIT\` in \`Containerfile\` | \`$nasalib_commit\` of <$nasalib_repo> |"
+      echo "| NASALib | the commit of \`NASALIB_COMMIT\` in \`Containerfile\` | \`$nasalib_commit\` of \`$nasalib_repo\` |"
     fi
   fi
   echo
@@ -805,14 +906,14 @@ local_md="$tmp/local.md"
       echo "   uses. For the same result, use NASALib files that agree with them."
       echo
       echo "   \`\`\`sh"
-      echo "   git clone $nasalib_repo.git <nasalib>"
+      echo "   git clone $nasalib_repo <nasalib>"
       echo "   \`\`\`"
     else
       echo "2. Get NASALib at the commit of the table. Replace \`<nasalib>\` with the"
       echo "   directory of NASALib:"
       echo
       echo "   \`\`\`sh"
-      echo "   git clone $nasalib_repo.git <nasalib>"
+      echo "   git clone $nasalib_repo <nasalib>"
       echo "   git -C <nasalib> checkout $nasalib_commit"
       echo "   \`\`\`"
     fi

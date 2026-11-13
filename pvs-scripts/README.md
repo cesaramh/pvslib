@@ -292,9 +292,13 @@ boxit [<option> ...] <dir>
 
 The zip file does not contain the files `<type>_adt.pvs` and `<type>_codt.pvs`, because PVS generates them from a `DATATYPE` or `CODATATYPE` declaration. It contains their proof files.
 
-By default, the container downloads the NASALib files from GitHub, at the commit of the local NASALib.
-If the local NASALib files do not agree with that commit, or the commit is not on a remote branch, `boxit` stops with an error.
+By default, the container gets the NASALib files with git from the NASALib repository (`--nasalib-repo`), at the commit `HEAD` of the local NASALib.
+It fetches only that commit, and it removes the git data after it copies the files.
+If the NASALib repository does not have `HEAD` (for example, `HEAD` is on a fork), `boxit` uses the newest commit in the history of `HEAD` that the NASALib repository has.
+It does this only if the NASALib files of the zip are the same at the two commits.
+If the local NASALib files do not agree with the commit, or the NASALib repository does not have the commit, `boxit` stops with an error.
 Give `--vendor` to put the NASALib files in the zip file instead.
+The `Containerfile` records the repository and the commit in the lines `ARG NASALIB_REPO=<url>` and `ARG NASALIB_COMMIT=<commit>`.
 
 ## Typical Usage
 
@@ -314,9 +318,9 @@ The second command also builds the container from the zip file with Docker. The 
 |[+] `-i \| --include <pattern>` | also put the files of `<dir>` that match `<pattern>` in the zip file (default: `*.md`) |
 |`--no-include` | clear the list of `--include` patterns |
 |`--nasalib <dir>` | the local NASALib (default: the directory of `PVS_LIBRARY_PATH` that contains the libraries) |
-|`--nasalib-commit <commit>` | the NASALib commit for the download (default: `HEAD` of the local NASALib) |
-|`--nasalib-url <url>` | the base URL for the download of raw NASALib files |
-|`--vendor` | put the NASALib files in the zip file |
+|`--nasalib-commit <commit>` | the NASALib commit that the container gets (default: `HEAD` of the local NASALib, or the newest commit of `HEAD` that the NASALib repository has) |
+|`--nasalib-repo <url>` | the git URL of the NASALib repository, on any git service (default: `https://github.com/nasa/pvslib`) |
+|`--vendor` | put the NASALib files in the zip file, and do not get them with git in the container |
 |`--pvs-release <tag>` | PVS release tag (default: `pvs8.1.3`) |
 |`--pvs-stamp <stamp>` | date stamp of the PVS release build (default: `20261028`) |
 |`--ubuntu <version>` | version of the Ubuntu base image (default: `24.04`) |
