@@ -21,13 +21,14 @@ SYNOPSIS
   $prog [<option> ...] <dir>
 
 DESCRIPTION
-  <dir> contains a PVS development with a file top.pvs. $prog does these
-  steps:
+  <dir> contains a PVS development. $prog does these steps:
 
   1. It copies the theories (*.pvs), the proofs (*.prf), and the extra
      files (see --include) of <dir> to a temporary directory.
-  2. It runs "proveit -D" on the copy. proveit proves all theories that
-     top.pvs imports, and writes the dependency file.
+  2. It runs "proveit -D --generate-top" on the copy. If <dir> has no
+     top.pvs, proveit writes a top.pvs that imports all theories of <dir>.
+     proveit proves all theories that top.pvs imports, and writes the
+     dependency file.
   3. It makes sure that proveit proves every formula. If one formula is not
      proved, $prog stops with an error, unless you give --force. Formulas
      that use NASALib lemmas can be "proved - incomplete" in this step.
@@ -38,7 +39,8 @@ DESCRIPTION
      until it finds no new theory. It ignores the libraries of the workspace
      PVSPrelude, because the PVS release contains them.
   5. It writes the zip file. The zip has one top directory, <name>/, with
-     the files of step 1, and these generated files:
+     the files of step 1, the top.pvs of step 2 (if <dir> has no top.pvs),
+     and these generated files:
        Containerfile     installs PVS and the NASALib theories, and runs
                          the check
        check-proofs.sh   the check: provethem proves the NASALib theories,
@@ -211,7 +213,7 @@ esac
 
 [ -d "$dir" ] || die "$dir is not a directory"
 dir=$(cd "$dir" && pwd)
-[ -f "$dir/top.pvs" ] || die "$dir has no top.pvs"
+ls "$dir"/*.pvs >/dev/null 2>&1 || die "$dir has no PVS file (*.pvs)"
 command -v proveit >/dev/null 2>&1 || die "proveit is not in PATH"
 # The prelude libraries of the PVS installation (for example, finite_sets)
 # are in the directory lib of the PVS directory. That is $PVSPATH if it is
@@ -327,8 +329,14 @@ done
 IFS=$old_ifs
 
 say "proving $dir with proveit (this can take some minutes)"
-proveit -D "$prove" > "$tmp/proveit.log" 2>&1 || true
+proveit -D --generate-top "$prove" > "$tmp/proveit.log" 2>&1 || true
 summary="$tmp/prove/$name.summary"
+# The zip needs a top.pvs, because the container check and the README run
+# "proveit <name>". If <dir> has none, the zip gets the top.pvs of proveit.
+if [ ! -f "$dir/top.pvs" ] && [ -f "$prove/top.pvs" ]; then
+  cp "$prove/top.pvs" "$stage/top.pvs"
+  info "$dir has no top.pvs. The zip contains the top.pvs that proveit wrote, which imports all theories of $dir."
+fi
 depfile="$tmp/prove/$name.dep"
 if [ ! -f "$summary" ] || [ ! -f "$depfile" ]; then
   echo "proveit wrote no summary or no dependency file. The end of its log:" >&2

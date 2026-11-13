@@ -279,9 +279,9 @@ The container runs with Podman or Docker. Reviewers of a paper can use the zip f
 boxit [<option> ...] <dir>
 ```
 
-`<dir>` contains a PVS development with a file `top.pvs`. `boxit` does these steps:
+`<dir>` contains a PVS development. `boxit` does these steps:
 
-1. It runs `proveit -D` on a copy of `<dir>`. If `proveit` does not prove every formula, `boxit` stops with an error, unless you give `--force`.
+1. It runs `proveit -D --generate-top` on a copy of `<dir>`. If `<dir>` has no `top.pvs`, `proveit` writes a `top.pvs` that imports all theories of `<dir>`, and the zip file contains it. If `proveit` does not prove every formula, `boxit` stops with an error, unless you give `--force`.
 2. It reads the external dependencies in the dependency file that `proveit` writes. These are the NASALib theories that the development imports directly.
 3. It finds the NASALib theories that these theories import. For each library, it runs `proveit -T -D` on a copy of the library, with a top theory that imports the theories that the zip needs. It repeats this step until it finds no new theory. It ignores the libraries of the workspace `PVSPrelude`, because the PVS release contains them.
 4. It writes the zip file. The zip file contains the theories, the proofs, the files that match `--include` (default: `*.md`), and these generated files:
