@@ -310,6 +310,7 @@ $ boxit --name mydev-pvs --test docker <dir>
 ```
 
 The second command also builds the container from the zip file with Docker. The build runs the proof check.
+To check the proofs without a container, with the local PVS, use `--test local`.
 
 Without `--debug`, `boxit` prints one line at the start and one line at the end, and the warnings and errors.
 The last line gives the zip file, the number of files, and the NASALib commit and repository.
@@ -330,7 +331,7 @@ With `--test`, `boxit` also prints one line before and one line after the build.
 |`--pvs-release <tag>` | PVS release tag (default: `pvs8.1.3`) |
 |`--pvs-stamp <stamp>` | date stamp of the PVS release build (default: `20261028`) |
 |`--ubuntu <version>` | version of the Ubuntu base image (default: `24.04`) |
-|`-t \| --test <tool>` | build the container from the zip file with `<tool>`: `podman` or `docker`. The build runs the proof check. |
+|`-t \| --test <tool>` | check the proofs of the zip file. With `podman` or `docker`, build the container from the zip file (the build runs `check-proofs.sh`). With `local`, run `check-proofs.sh` with the local PVS on the files of the zip file, without a container. Without `--vendor`, the local check gets the NASALib files at the commit of the zip file from the local NASALib (`git show`). |
 |`-f \| --force` | make the zip file even if `proveit` does not prove every formula, or the local NASALib files do not agree with the commit |
 |`--debug` | print the path of the working directory at the start, keep that directory, print the information of each step, and print the build output of `--test` |
 
