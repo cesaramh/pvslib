@@ -198,6 +198,26 @@ esac
 dir=$(cd "$dir" && pwd)
 [ -f "$dir/top.pvs" ] || die "$dir has no top.pvs"
 command -v proveit >/dev/null 2>&1 || die "proveit is not in PATH"
+# The prelude libraries of the PVS installation (for example, finite_sets)
+# are in the directory lib of the PVS directory. That is $PVSPATH if it is
+# set, else the directory of proveit. proveit in PATH can be a symbolic
+# link (for example, /usr/local/bin/proveit), so follow the links.
+if [ -n "${PVSPATH:-}" ] && [ -d "$PVSPATH/lib" ]; then
+  pvs_lib="$PVSPATH/lib"
+else
+  f=$(command -v proveit)
+  n=0
+  while [ -L "$f" ] && [ "$n" -lt 20 ]; do
+    t=$(readlink "$f")
+    case "$t" in
+      /*) f=$t ;;
+      *) f="$(dirname "$f")/$t" ;;
+    esac
+    n=$((n + 1))
+  done
+  pvs_lib="$(dirname "$f")/lib"
+fi
+[ -d "$pvs_lib" ] || warn "$pvs_lib is not a directory. Set PVSPATH to the PVS directory."
 
 if [ -z "$name" ]; then
   name=$(basename "$dir" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')
@@ -344,8 +364,14 @@ externals_of() { # externals_of <depfile>
         path=$(echo "$line" | sed 's/^\[[^]]*\]//; s/:.*//')
         lib=${path#*/}
         # The PVS release contains the libraries of the workspace
-        # PVSPrelude (for example, lib/finite_sets).
+        # PVSPrelude (for example, lib/finite_sets). The PVS release
+        # tarball has no lib/.pvslib, so there the name of this workspace
+        # is "lib". Thus also ignore a library of another workspace when
+        # the PVS installation has a library with that name.
         [ "$ws" = PVSPrelude ] && continue
+        if [ "$ws" != NASALib ] && [ "$lib" != "$path" ] && [ -d "$pvs_lib/$lib" ]; then
+          continue
+        fi
         if [ "$ws" != NASALib ] || [ "$lib" = "$path" ]; then
           echo "ERROR $ws $path"
           continue
