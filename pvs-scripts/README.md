@@ -287,6 +287,8 @@ boxit [<option> ...] <dir>
 4. It writes the zip file. The zip file contains the theories, the proofs, the files that match `--include` (default: `*.md`), and these generated files:
    * `Containerfile`: installs a PVS release and the NASALib theories that the development uses, and runs the check.
    * `check-proofs.sh`: the check. `provethem` proves the NASALib theories, then `proveit` proves the development. Every formula must be "proved - complete".
+   * `nasalib-dep/all-libraries`: the input file of `provethem`. It is a copy of `nasalib.all` of NASALib, where the lines of the libraries that the development does not use are comments. Thus it keeps the order and the `proveit` options of NASALib. If NASALib has no `nasalib.all`, the container writes `all-libraries` with `provethem --generate-input`.
+   * `nasalib-dep/<lib>/top.pvs`: for each NASALib library, the theories that the development uses, in the order of the `top.pvs` of NASALib.
    * `.containerignore`: the local PVS files that the container does not copy.
    * `README.md`: the commands to build and run the container, and the steps of a check with a local PVS and NASALib: a table with the PVS release and the PVS and NASALib commits that the container uses, `PVS_LIBRARY_PATH`, and `proveit <name>` in the parent directory. It also gives the number of formulas that `proveit` proves. `boxit` writes this file only if `<dir>` has no `README.md`.
 
@@ -297,7 +299,7 @@ It fetches only that commit, and it removes the git data after it copies the fil
 If the NASALib repository does not have `HEAD` (for example, `HEAD` is on a fork), `boxit` uses the newest commit in the history of `HEAD` that the NASALib repository has.
 It does this only if the NASALib files of the zip are the same at the two commits.
 If the local NASALib files do not agree with the commit, or the NASALib repository does not have the commit, `boxit` stops with an error.
-Give `--vendor` to put the NASALib files in the zip file instead.
+Give `--vendor` to put the NASALib files in the zip file instead, in the directory `nasalib-dep`.
 The `Containerfile` records the repository and the commit in the lines `ARG NASALIB_REPO=<url>` and `ARG NASALIB_COMMIT=<commit>`.
 
 ## Typical Usage

@@ -46,6 +46,13 @@ DESCRIPTION
        check-proofs.sh   the check: provethem proves the NASALib theories,
                          then proveit proves the development. Every formula
                          must be "proved - complete".
+       nasalib-dep/      all-libraries, the input file of provethem: a
+                         copy of nasalib.all of NASALib, where the lines of
+                         the libraries that the development does not use
+                         are comments. <lib>/top.pvs for each NASALib
+                         library: the theories that the development uses,
+                         in the order of the top.pvs of NASALib. With
+                         --vendor, also the NASALib files.
        .containerignore  local PVS files that the container must not copy
        README.md         the commands to build and run the container, and
                          the steps of a check with a local PVS and NASALib,
@@ -65,8 +72,10 @@ DESCRIPTION
   of HEAD that the NASALib repository has. It does this only if the NASALib
   files of the zip are the same at the two commits. The local NASALib files
   must agree with the commit, and the NASALib repository must have the
-  commit. If not, give --vendor. Then the zip contains the NASALib files.
-  The Containerfile records the repository and the commit in the lines
+  commit. If not, give --vendor. Then the zip contains the NASALib files in
+  the directory nasalib-dep. If NASALib has no nasalib.all, the container
+  writes all-libraries with "provethem --generate-input". The Containerfile
+  records the repository and the commit in the lines
   "ARG NASALIB_REPO=<url>" and "ARG NASALIB_COMMIT=<commit>".
 
   The proof check in the container is the evaluation check. The local
@@ -396,7 +405,8 @@ externals_of() { # externals_of <depfile>
           continue
         fi
         if [ "$ws" != NASALib ] || [ "$lib" = "$path" ]; then
-          echo "ERROR $ws $path"
+          # "-" stands for a library with no workspace id.
+          echo "ERROR ${ws:--} $path"
           continue
         fi
         for th in $(echo "$line" | sed 's/^[^:]*://' | tr ',' ' '); do
@@ -417,7 +427,10 @@ check_externals() { # check_externals <list>
   bad=$(echo "$1" | grep '^ERROR ' | head -n 1 || true)
   if [ -n "$bad" ]; then
     set -- $bad
-    die "the development uses the library ${3:-?} of the workspace ${2:-?}. $prog supports only NASALib."
+    if [ "$2" = - ]; then
+      die "the development uses the library $3, which has no workspace id in the dependency file. $prog supports only NASALib."
+    fi
+    die "the development uses the library $3 of the workspace $2. $prog supports only NASALib."
   fi
 }
 
@@ -589,9 +602,10 @@ $lib/$f
     done
   done
 
-  # provethem proves the libraries in the order of all-libraries. A library
-  # that $prog finds later is a dependency of a library that it finds
-  # earlier, so put the libraries in the reverse order.
+  # A library that $prog finds later is a dependency of a library that it
+  # finds earlier, so the reverse order is close to the dependency order.
+  # $prog uses this order only in messages. all-libraries (step 5) has the
+  # order of nasalib.all.
   rev=
   for lib in $libs; do rev="$lib${rev:+ $rev}"; done
   libs=$rev
@@ -705,34 +719,111 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Write the zip file.
 
-if [ "$vendor" = yes ] && [ -n "$libs" ]; then
-  for f in $nasalib_files; do
-    mkdir -p "$stage/nasalib-dep/$(dirname "$f")"
-    cp "$nasalib/$f" "$stage/nasalib-dep/$f"
+# Print the file <path> of NASALib: the version of the commit of the
+# download, or the local file with --vendor.
+nasalib_file() { # nasalib_file <path>
+  if [ "$vendor" = yes ]; then
+    cat "$nasalib/$1" 2>/dev/null
+  else
+    git -C "$nasalib" show "$nasalib_commit:$nasalib_prefix$1" 2>/dev/null
+  fi
+}
+
+# The zip contains the directory nasalib-dep with:
+# - all-libraries, the input file of provethem
+# - <lib>/top.pvs for each NASALib library
+# - with --vendor, the NASALib files that the development uses
+if [ -n "$libs" ]; then
+  mkdir -p "$stage/nasalib-dep"
+  if [ "$vendor" = yes ]; then
+    for f in $nasalib_files; do
+      mkdir -p "$stage/nasalib-dep/$(dirname "$f")"
+      cp "$nasalib/$f" "$stage/nasalib-dep/$f"
+    done
+  fi
+
+  # all-libraries is a copy of nasalib.all, where the lines of the libraries
+  # that the development does not use are comments. Thus it keeps the order
+  # of NASALib (the dependency order) and the proveit options of NASALib.
+  # A line of nasalib.all has the form <lib> [: <options>] [# <comment>].
+  # With no nasalib.all, check-proofs.sh runs "provethem --generate-input".
+  if nasalib_file nasalib.all > "$tmp/nasalib.all" && [ -s "$tmp/nasalib.all" ]; then
+    filter_all='
+      { l = $0; sub(/#.*/, "", l); sub(/:.*/, "", l); gsub(/[ \t]/, "", l) }
+      /^[ \t]*#/ || l == "" { if (!names) print; next }
+      index(libs, " " l " ") > 0 { if (names) print l; else print; next }
+      { if (!names) print "# " $0 }'
+    used=$(awk -v libs=" $libs " -v names=1 "$filter_all" "$tmp/nasalib.all")
+    {
+      echo "# Generated by $prog from nasalib.all of NASALib. The lines of the libraries"
+      echo "# that the development does not use are comments."
+      awk -v libs=" $libs " -v names=0 "$filter_all" "$tmp/nasalib.all"
+      for lib in $libs; do
+        case "
+$used
+" in
+          *"
+$lib
+"*) ;;
+          *) echo "$lib" ;;
+        esac
+      done
+    } > "$stage/nasalib-dep/all-libraries"
+    for lib in $libs; do
+      case "
+$used
+" in
+        *"
+$lib
+"*) ;;
+        *) warn "nasalib.all does not list the NASALib library $lib. all-libraries lists it at the end." ;;
+      esac
+    done
+  else
+    warn "NASALib has no nasalib.all. The container writes all-libraries with provethem --generate-input."
+  fi
+
+  # <lib>/top.pvs imports the theories of <lib> that the zip needs, in the
+  # order of the top.pvs of NASALib. A needed theory that the top.pvs of
+  # NASALib does not name comes at the end.
+  for lib in $libs; do
+    ths=$(echo "$needed" | sed -n "s|^$lib:||p")
+    ordered=$(nasalib_file "$lib/top.pvs" | sed 's/%.*//' \
+      | LC_ALL=C tr -cs 'A-Za-z0-9_?' '\n' \
+      | awk -v ths=" $(echo "$ths" | tr '\n' ' ') " '
+          index(ths, " " $0 " ") > 0 && !seen[$0]++ { print }')
+    for th in $ths; do
+      case "
+$ordered
+" in
+        *"
+$th
+"*) ;;
+        *) ordered="${ordered:+$ordered
+}$th" ;;
+      esac
+    done
+    mkdir -p "$stage/nasalib-dep/$lib"
+    {
+      echo "% Generated by $prog: the theories of the NASALib library $lib that the"
+      echo "% development uses, in the order of $lib/top.pvs of NASALib."
+      echo "top: THEORY"
+      echo "BEGIN"
+      for th in $ordered; do
+        echo "  IMPORTING $th"
+      done
+      echo "END top"
+    } > "$stage/nasalib-dep/$lib/top.pvs"
   done
 fi
 
 # The lines of the Containerfile that make /work/nasalib-dep.
 nasalib_layout=
 if [ -n "$libs" ]; then
-  tops=
-  for lib in $libs; do
-    ths=
-    for lt in $needed; do
-      case "$lt" in
-        "$lib":*) ths="${ths:+$ths, }${lt#"$lib":}" ;;
-      esac
-    done
-    tops="$tops \\
- && printf 'top: THEORY\\nBEGIN\\n  IMPORTING $ths\\nEND top\\n' \\
-      > /work/nasalib-dep/$lib/top.pvs"
-  done
-  all_libs=$(echo "$libs" | tr ' ' '\n' | sed 's/$/\\n/' | tr -d '\n')
   if [ "$vendor" = yes ]; then
-    nasalib_layout="# The NASALib theories that the development uses.
-COPY nasalib-dep/ /work/nasalib-dep/
-RUN true$tops \\
- && printf '$all_libs' > /work/nasalib-dep/all-libraries"
+    nasalib_layout="# The NASALib theories that the development uses, with all-libraries and
+# a top.pvs for each library (generated by $prog).
+COPY nasalib-dep/ /work/nasalib-dep/"
   else
     files_list=$(echo "$nasalib_files" | tr '\n' ' ' | sed 's/ $//')
     repo_files=$(echo "$nasalib_files" | sed "s|^|$nasalib_prefix|" | tr '\n' ' ' | sed 's/ $//')
@@ -748,8 +839,10 @@ RUN git init -q /tmp/nasalib \\
  && cd \"/tmp/nasalib/$nasalib_prefix\" \\
  && tar -cf - $files_list | tar -xf - -C /work/nasalib-dep \\
  && cd / \\
- && rm -rf /tmp/nasalib$tops \\
- && printf '$all_libs' > /work/nasalib-dep/all-libraries"
+ && rm -rf /tmp/nasalib
+
+# all-libraries and a top.pvs for each library (generated by $prog).
+COPY nasalib-dep/ /work/nasalib-dep/"
   fi
 fi
 
@@ -772,11 +865,16 @@ set +f
 IFS=$old_ifs
 
 if [ -n "$libs" ]; then
+  if [ -f "$stage/nasalib-dep/all-libraries" ]; then
+    gen_by="from nasalib.all, in the zip"
+  else
+    gen_by="written by provethem --generate-input in check-proofs.sh"
+  fi
   layout_comment="#   /work/nasalib-dep/      the NASALib theories that the development uses
-#     all-libraries         the libraries for provethem: $libs
+#     all-libraries         the libraries for provethem ($gen_by)
 "
   for lib in $libs; do
-    layout_comment="$layout_comment#     $lib/  $(echo "$nasalib_files" | grep "^$lib/.*\.pvs$" | sed "s|^$lib/||; s|\.pvs$||" | tr '\n' ' ')and a top theory
+    layout_comment="$layout_comment#     $lib/  $(echo "$nasalib_files" | grep "^$lib/.*\.pvs$" | sed "s|^$lib/||; s|\.pvs$||" | tr '\n' ' ')and top.pvs
 "
   done
 else
@@ -852,6 +950,17 @@ if [ -n "$libs" ]; then
 PVS_LIBRARY_PATH=\"\$work/nasalib-dep\"
 export PVS_LIBRARY_PATH
 
+# provethem --generate-input writes all-libraries and a top.pvs for each
+# library, in the dependency order. It does not prove the libraries.
+if [ ! -f all-libraries ]; then
+  provethem --generate-input -f > generate-input.log 2>&1 || true
+  if [ ! -f all-libraries ]; then
+    tail -n 40 generate-input.log >&2
+    echo \"FAILED: provethem --generate-input wrote no all-libraries.\" >&2
+    exit 1
+  fi
+fi
+
 provethem -f > provethem.log 2>&1 || true
 grep -v '^ *\$' provethem.log | tail -n 4
 if ! grep -q 'Missed: 0 formulas' provethem.log; then
@@ -860,8 +969,10 @@ if ! grep -q 'Missed: 0 formulas' provethem.log; then
 fi
 
 proveit --clear-path --add-path \".\" ../$name > proveit.log 2>&1 || true"
-  steps="# 1. In nasalib-dep, provethem proves the libraries in all-libraries.
-# 2. proveit proves the development in $name, with nasalib-dep as the only
+  steps="# 1. In nasalib-dep, if there is no file all-libraries, provethem
+#    --generate-input writes all-libraries and a top.pvs for each library.
+# 2. provethem proves the libraries in all-libraries.
+# 3. proveit proves the development in $name, with nasalib-dep as the only
 #    library directory."
 else
   nasalib_check="cd \"\$work\"
